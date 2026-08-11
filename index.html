@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="bg">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ЦАИС ЕОП Dashboard</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="app-header">
+        <div>
+          <p class="eyebrow">Отворени данни</p>
+          <h1>Публикувани обществени поръчки</h1>
+          <p class="subtitle">
+            Зареждане по избран ден от ЦАИС ЕОП, с филтри по възложител, предмет, CPV и ключови думи.
+          </p>
+        </div>
+        <div class="source-pill" id="sourceStatus">Готов за зареждане</div>
+      </header>
+
+      <section class="controls" aria-label="Филтри">
+        <label>
+          Дата на публикуване
+          <input id="dateInput" type="date" />
+        </label>
+        <button id="loadButton" type="button">Зареди данни</button>
+        <button id="previousButton" type="button" class="secondary">Предходен ден</button>
+        <label>
+          Възложител
+          <input id="buyerFilter" type="search" placeholder="Напр. община, министерство..." autocomplete="off" />
+        </label>
+        <label>
+          Предмет на поръчката
+          <input id="subjectFilter" type="search" placeholder="Напр. ремонт, доставка..." autocomplete="off" />
+        </label>
+        <label>
+          Ключови думи
+          <input id="keywordFilter" type="search" placeholder="Търси в описание, CPV, идентификатори..." autocomplete="off" />
+        </label>
+        <label class="wide-control">
+          CPV кодове
+          <div class="inline-field">
+            <input id="cpvInput" type="search" list="cpvOptions" placeholder="Напр. 45000000 или строителни..." autocomplete="off" />
+            <button id="addCpv" type="button" class="secondary">Добави CPV</button>
+          </div>
+          <datalist id="cpvOptions"></datalist>
+        </label>
+      </section>
+
+      <section class="favorites-panel" aria-label="Любими възложители">
+        <div>
+          <h2>Любими възложители</h2>
+          <p>Любимите излизат първи и са оцветени в таблицата. Запазват се в този браузър.</p>
+        </div>
+        <div class="favorite-tools">
+          <input id="favoriteInput" type="search" list="buyerOptions" placeholder="Добави възложител..." autocomplete="off" />
+          <datalist id="buyerOptions"></datalist>
+          <button id="addFavorite" type="button">Добави</button>
+        </div>
+        <div id="favoriteChips" class="chip-list"></div>
+      </section>
+
+      <section class="stats" aria-label="Обобщение">
+        <article>
+          <span id="totalCount">0</span>
+          <small>общо записи</small>
+        </article>
+        <article>
+          <span id="visibleCount">0</span>
+          <small>след филтри</small>
+        </article>
+        <article>
+          <span id="buyerCount">0</span>
+          <small>уникални възложители</small>
+        </article>
+        <article>
+          <span id="totalValue">0 EUR</span>
+          <small>обявена стойност</small>
+        </article>
+      </section>
+
+      <section class="toolbar">
+        <div>
+          <div id="activeDate">Дата: -</div>
+          <div id="selectedCpv" class="selected-cpv"></div>
+        </div>
+        <div class="toolbar-actions">
+          <button id="clearFilters" type="button" class="secondary">Изчисти филтрите</button>
+          <button id="exportCsv" type="button" class="secondary">CSV</button>
+        </div>
+      </section>
+
+      <section class="value-legend" aria-label="Цветово кодиране по стойност">
+        <span><i class="legend-dot value-low"></i>до 20 000 EUR</span>
+        <span><i class="legend-dot value-medium"></i>до 50 000 EUR</span>
+        <span><i class="legend-dot value-high"></i>до 100 000 EUR</span>
+        <span><i class="legend-dot value-critical"></i>над 100 000 EUR</span>
+      </section>
+
+      <section id="message" class="message" hidden></section>
+
+      <section id="eopSection" class="data-section">
+        <div class="section-heading">
+          <h2>ЦАИС ЕОП</h2>
+          <div class="section-actions">
+            <span id="eopCount">0 записа</span>
+            <button class="collapse-toggle secondary" type="button" data-collapse-target="eop">Свий</button>
+          </div>
+        </div>
+        <div id="eopTablePanel" class="table-wrap" aria-live="polite">
+          <table>
+            <thead>
+              <tr>
+                <th>Публикувана</th>
+                <th><button class="sort-button" type="button" data-sort-field="buyer">Възложител <span class="sort-indicator" aria-hidden="true"></span></button></th>
+                <th><button class="sort-button" type="button" data-sort-field="title">Предмет <span class="sort-indicator" aria-hidden="true"></span></button></th>
+                <th>
+                  <label class="table-filter">
+                    Тип събитие
+                    <select id="eventFilter">
+                      <option value="">Всички събития</option>
+                      <option value="new">Ново обявена процедура</option>
+                      <option value="change">Промяна на процедура</option>
+                      <option value="termination">Прекратяване</option>
+                      <option value="contract">Сключване на договор</option>
+                      <option value="other">Друго събитие</option>
+                    </select>
+                  </label>
+                </th>
+                <th>Процедура</th>
+                <th>Категория</th>
+                <th><button class="sort-button" type="button" data-sort-field="amount">Стойност <span class="sort-indicator" aria-hidden="true"></span></button></th>
+                <th><button class="sort-button" type="button" data-sort-field="deadline">Срок <span class="sort-indicator" aria-hidden="true"></span></button></th>
+              </tr>
+            </thead>
+            <tbody id="resultsBody">
+              <tr>
+                <td colspan="8" class="empty">Изберете дата и натиснете „Зареди данни“.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+    </main>
+
+    <script src="./app.js"></script>
+  </body>
+</html>
