@@ -104,6 +104,56 @@ h1 {
   backdrop-filter: blur(10px);
 }
 
+.view-switch {
+  display: inline-flex;
+  gap: 5px;
+  margin: 2px 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.82);
+  padding: 5px;
+  box-shadow: var(--shadow-soft);
+}
+
+.view-button {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 38px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+
+.view-button:hover {
+  border-color: var(--line);
+  background: var(--accent-wash);
+  color: var(--accent-strong);
+  box-shadow: none;
+}
+
+.view-button.active {
+  border-color: var(--accent);
+  background: linear-gradient(180deg, #0c876d, var(--accent));
+  color: #fff;
+  box-shadow: 0 7px 16px rgba(8, 116, 95, 0.2);
+}
+
+.view-count {
+  min-width: 24px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  padding: 2px 7px;
+  font-size: 0.78rem;
+  text-align: center;
+}
+
+.view-button:not(.active) .view-count {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
 .event-control {
   min-width: 220px;
 }
@@ -677,6 +727,16 @@ tbody tr.favorite-row:hover {
   color: #594b38;
 }
 
+.event-procurement {
+  background: #dff5e7;
+  color: #0b573f;
+}
+
+.event-market {
+  background: #e8e2ff;
+  color: #4a348c;
+}
+
 .empty {
   padding: 30px;
   text-align: center;
@@ -710,6 +770,16 @@ tbody tr.favorite-row:hover {
   .controls,
   .stats {
     grid-template-columns: 1fr;
+  }
+
+  .view-switch {
+    display: grid;
+    grid-template-columns: 1fr;
+    width: 100%;
+  }
+
+  .view-button {
+    justify-content: space-between;
   }
 
   .wide-control,

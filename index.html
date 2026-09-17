@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>ЦАИС ЕОП Dashboard</title>
+    <title>ЦАИС ЕОП — дневен преглед</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
@@ -11,13 +11,25 @@
       <header class="app-header">
         <div>
           <p class="eyebrow">Отворени данни</p>
-          <h1>Публикувани обществени поръчки</h1>
+          <h1>Обществени поръчки и пазарни консултации</h1>
           <p class="subtitle">
-            Зареждане по избран ден от ЦАИС ЕОП, с филтри по възложител, предмет, CPV и ключови думи.
+            Всички записи, публикувани в ЦАИС ЕОП за избран ден, с отделен изглед по вид и подробни филтри.
           </p>
         </div>
         <div class="source-pill" id="sourceStatus">Готов за зареждане</div>
       </header>
+
+      <section class="view-switch" aria-label="Избор на изглед">
+        <button type="button" class="view-button active" data-view="all" aria-pressed="true">
+          Всички <span id="allViewCount" class="view-count">0</span>
+        </button>
+        <button type="button" class="view-button" data-view="procurement" aria-pressed="false">
+          Обществени поръчки <span id="procurementViewCount" class="view-count">0</span>
+        </button>
+        <button type="button" class="view-button" data-view="market" aria-pressed="false">
+          Пазарни консултации <span id="marketViewCount" class="view-count">0</span>
+        </button>
+      </section>
 
       <section class="controls" aria-label="Филтри">
         <label>
@@ -115,21 +127,9 @@
                 <th>Публикувана</th>
                 <th><button class="sort-button" type="button" data-sort-field="buyer">Възложител <span class="sort-indicator" aria-hidden="true"></span></button></th>
                 <th><button class="sort-button" type="button" data-sort-field="title">Предмет <span class="sort-indicator" aria-hidden="true"></span></button></th>
-                <th>
-                  <label class="table-filter">
-                    Тип събитие
-                    <select id="eventFilter">
-                      <option value="">Всички събития</option>
-                      <option value="new">Ново обявена процедура</option>
-                      <option value="change">Промяна на процедура</option>
-                      <option value="termination">Прекратяване</option>
-                      <option value="contract">Сключване на договор</option>
-                      <option value="other">Друго събитие</option>
-                    </select>
-                  </label>
-                </th>
+                <th>Вид</th>
                 <th>Процедура</th>
-                <th>Категория</th>
+                <th>Категория и начин</th>
                 <th><button class="sort-button" type="button" data-sort-field="amount">Стойност <span class="sort-indicator" aria-hidden="true"></span></button></th>
                 <th><button class="sort-button" type="button" data-sort-field="deadline">Срок <span class="sort-indicator" aria-hidden="true"></span></button></th>
               </tr>

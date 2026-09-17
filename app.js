@@ -1,3 +1,62 @@
+const SEARCH_API = "https://service.eop.bg/NX1Service.svc/GetPublishedTendersAdvancedSearchResult";
+const MARKET_RESEARCH_TYPE = 19;
+const PAGE_SIZE = 1000;
+const SOFIA_TIME_ZONE = "Europe/Sofia";
+const FAVORITES_KEY = "eop-dashboard-favorite-buyers";
+
+const procedureLabels = {
+  1: "Частна процедура",
+  2: "Открита процедура",
+  3: "Ограничена процедура",
+  4: "Състезателна процедура с договаряне",
+  5: "Договаряне с предварителна покана",
+  6: "Състезателен диалог",
+  7: "Партньорство за иновации",
+  8: "Ускорена ограничена процедура",
+  9: "Процедура на договаряне",
+  10: "Ускорено договаряне",
+  11: "Конкурс за проект",
+  12: "Публично състезание",
+  13: "Пряко договаряне",
+  14: "Събиране на оферти с обява",
+  15: "Покана до определени стопански субекти",
+  16: "Вътрешен конкурентен избор по рамково споразумение",
+  17: "Квалификационна система",
+  18: "Динамична система за покупки",
+  19: "Пазарна консултация",
+  20: "Ограничена процедура по квалификационна система",
+  21: "Ограничена процедура по динамична система",
+  22: "Договаряне по квалификационна система",
+  23: "Събиране на заявки",
+  24: "Ограничен конкурс за проект",
+};
+
+const contractTypeLabels = {
+  0: "Не е посочено",
+  1: "Услуги",
+  2: "Доставки",
+  3: "Строителство",
+};
+
+const currencyLabels = {
+  1: "EUR",
+  2: "USD",
+  3: "BGN",
+  4: "NOK",
+  5: "GBP",
+  6: "ISK",
+  8: "CHF",
+  9: "SEK",
+  10: "JPY",
+  16: "RON",
+  17: "CZK",
+  18: "DKK",
+  19: "PLN",
+  20: "HUF",
+  21: "MKD",
+  22: "TRY",
+};
+
 const elements = {
   dateInput: document.querySelector("#dateInput"),
   loadButton: document.querySelector("#loadButton"),
@@ -5,631 +64,70 @@ const elements = {
   buyerFilter: document.querySelector("#buyerFilter"),
   subjectFilter: document.querySelector("#subjectFilter"),
   keywordFilter: document.querySelector("#keywordFilter"),
-  eventFilter: document.querySelector("#eventFilter"),
   cpvInput: document.querySelector("#cpvInput"),
-  cpvOptions: document.querySelector("#cpvOptions"),
   addCpv: document.querySelector("#addCpv"),
+  cpvOptions: document.querySelector("#cpvOptions"),
+  selectedCpv: document.querySelector("#selectedCpv"),
   favoriteInput: document.querySelector("#favoriteInput"),
-  buyerOptions: document.querySelector("#buyerOptions"),
   addFavorite: document.querySelector("#addFavorite"),
   favoriteChips: document.querySelector("#favoriteChips"),
-  selectedCpv: document.querySelector("#selectedCpv"),
-  sortButtons: document.querySelectorAll("[data-sort-field]"),
+  buyerOptions: document.querySelector("#buyerOptions"),
   clearFilters: document.querySelector("#clearFilters"),
   exportCsv: document.querySelector("#exportCsv"),
   sourceStatus: document.querySelector("#sourceStatus"),
   message: document.querySelector("#message"),
+  activeDate: document.querySelector("#activeDate"),
   totalCount: document.querySelector("#totalCount"),
   visibleCount: document.querySelector("#visibleCount"),
   buyerCount: document.querySelector("#buyerCount"),
   totalValue: document.querySelector("#totalValue"),
-  activeDate: document.querySelector("#activeDate"),
-  resultsBody: document.querySelector("#resultsBody"),
-  eopSection: document.querySelector("#eopSection"),
   eopCount: document.querySelector("#eopCount"),
-  collapseToggles: document.querySelectorAll("[data-collapse-target]"),
+  resultsBody: document.querySelector("#resultsBody"),
+  allViewCount: document.querySelector("#allViewCount"),
+  procurementViewCount: document.querySelector("#procurementViewCount"),
+  marketViewCount: document.querySelector("#marketViewCount"),
+  viewButtons: [...document.querySelectorAll("[data-view]")],
+  sortButtons: [...document.querySelectorAll("[data-sort-field]")],
+  collapseButtons: [...document.querySelectorAll("[data-collapse-target]")],
 };
 
-let allRows = [];
-let visibleRows = [];
-let cpvDescriptions = {};
-let favoriteBuyers = loadStoredList("eop.favoriteBuyers");
-let selectedCpvCodes = loadStoredList("eop.selectedCpvCodes");
-let currentSort = { field: null, direction: "asc" };
-let collapsedSections = loadCollapsedSections();
-const cache = new Map();
+const state = {
+  rows: [],
+  visibleRows: [],
+  currentView: "all",
+  selectedCpvs: [],
+  favorites: readFavorites(),
+  cpvDictionary: {},
+  cache: new Map(),
+  sortField: "published",
+  sortDirection: "desc",
+  loading: false,
+};
 
-function dateParts(value) {
-  const [year, month, day] = value.split("-");
-  return { year, month, day, dotted: `${day}.${month}.${year}` };
-}
-
-function localDateInputValue(date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function yesterdayInputValue() {
-  const date = new Date();
-  date.setHours(12, 0, 0, 0);
-  date.setDate(date.getDate() - 1);
-  return localDateInputValue(date);
-}
-
-function buildOpenDataUrl(dateValue) {
-  const { year, month, day, dotted } = dateParts(dateValue);
-  const bucket = `open-data-${year}-${month}-${day}`;
-  const fileName = `Автоматично генерирани данни за обявления, публикувани в ЦАИС ЕОП на ${dotted} г., съгласно стандарт OCDS.json`;
-  return `https://storage.eop.bg/${bucket}/${encodeURIComponent(fileName)}`;
-}
-
-function procedureUrl(tenderId) {
-  return tenderId ? `https://app.eop.bg/today/${encodeURIComponent(tenderId)}` : "https://app.eop.bg/today";
-}
-
-function toDateInputValue(value) {
-  if (!value) return "";
-  const date = value instanceof Date ? value : new Date(value);
-  if (!Number.isFinite(date.getTime())) return "";
-  return date.toISOString().slice(0, 10);
-}
-
-function formatDateTime(value) {
-  if (!value) return "";
-  return new Intl.DateTimeFormat("bg-BG", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(value));
-}
-
-function formatDate(value) {
-  if (!value) return "";
-  return new Intl.DateTimeFormat("bg-BG", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(new Date(value));
-}
-
-function formatMoney(amount, currency = "EUR") {
-  if (!Number.isFinite(amount)) return "";
-  return new Intl.NumberFormat("bg-BG", {
-    style: "currency",
-    currency,
-    maximumFractionDigits: 0,
-  }).format(amount);
-}
-
-function valueTier(amountEur) {
-  if (!Number.isFinite(amountEur)) return "unknown";
-  if (amountEur <= 20000) return "low";
-  if (amountEur <= 50000) return "medium";
-  if (amountEur <= 100000) return "high";
-  return "critical";
-}
-
-function valueTierLabel(tier) {
-  const labels = {
-    low: "до 20 000 EUR",
-    medium: "до 50 000 EUR",
-    high: "до 100 000 EUR",
-    critical: "над 100 000 EUR",
-    unknown: "без стойност",
-  };
-  return labels[tier] || labels.unknown;
-}
-
-function normalize(value) {
-  return String(value || "").toLocaleLowerCase("bg-BG").trim();
-}
-
-function loadStoredList(key) {
+function readFavorites() {
   try {
-    const value = JSON.parse(localStorage.getItem(key) || "[]");
-    return Array.isArray(value) ? value.filter(Boolean) : [];
+    const stored = JSON.parse(localStorage.getItem(FAVORITES_KEY) || "[]");
+    return Array.isArray(stored) ? stored.filter(Boolean) : [];
   } catch {
     return [];
   }
 }
 
-function storeList(key, value) {
-  localStorage.setItem(key, JSON.stringify([...new Set(value.filter(Boolean))]));
+function saveFavorites() {
+  localStorage.setItem(FAVORITES_KEY, JSON.stringify(state.favorites));
 }
 
-function loadCollapsedSections() {
-  try {
-    const value = JSON.parse(localStorage.getItem("eop.collapsedSections") || "{}");
-    return value && typeof value === "object" ? value : {};
-  } catch {
-    return {};
-  }
-}
-
-function storeCollapsedSections() {
-  localStorage.setItem("eop.collapsedSections", JSON.stringify(collapsedSections));
-}
-
-function sectionElement(key) {
-  return elements.eopSection;
-}
-
-function applyCollapsedState() {
-  elements.collapseToggles.forEach((button) => {
-    const key = button.dataset.collapseTarget;
-    const collapsed = Boolean(collapsedSections[key]);
-    sectionElement(key).classList.toggle("collapsed", collapsed);
-    button.textContent = collapsed ? "Разгъни" : "Свий";
-    button.setAttribute("aria-expanded", String(!collapsed));
-  });
-}
-
-function toggleSection(key) {
-  collapsedSections[key] = !collapsedSections[key];
-  storeCollapsedSections();
-  applyCollapsedState();
-}
-
-function buyerKey(value) {
-  return normalize(value).replace(/\s+/g, " ");
-}
-
-function compareText(a, b) {
-  return String(a || "").localeCompare(String(b || ""), "bg", { sensitivity: "base" });
-}
-
-function nullableNumber(value) {
-  return Number.isFinite(value) ? value : null;
-}
-
-function nullableDate(value) {
-  if (!value) return null;
-  const time = new Date(value).getTime();
-  return Number.isFinite(time) ? time : null;
-}
-
-function compareNullable(a, b) {
-  if (a === null && b !== null) return 1;
-  if (a !== null && b === null) return -1;
-  if (a === null && b === null) return 0;
-  return a === b ? 0 : a > b ? 1 : -1;
-}
-
-function compareNullableWithDirection(a, b, direction) {
-  if (a === null && b !== null) return 1;
-  if (a !== null && b === null) return -1;
-  const result = compareNullable(a, b);
-  return direction === "asc" ? result : -result;
-}
-
-function compareBySort(a, b) {
-  if (!currentSort.field) {
-    return new Date(b.date || 0) - new Date(a.date || 0);
-  }
-
-  let result = 0;
-  if (currentSort.field === "buyer") result = compareText(a.buyer, b.buyer);
-  if (currentSort.field === "title") result = compareText(a.title, b.title);
-  if (currentSort.field === "amount") {
-    return compareNullableWithDirection(nullableNumber(a.amountEur), nullableNumber(b.amountEur), currentSort.direction);
-  }
-  if (currentSort.field === "deadline") {
-    return compareNullableWithDirection(nullableDate(a.deadline), nullableDate(b.deadline), currentSort.direction);
-  }
-
-  if (result === 0) {
-    result = new Date(b.date || 0) - new Date(a.date || 0);
-  }
-
-  return currentSort.direction === "asc" ? result : -result;
-}
-
-function buyerFrom(release) {
-  const party = (release.parties || []).find((item) => (item.roles || []).includes("buyer"));
-  return party?.name || party?.identifier?.legalName || "";
-}
-
-function cpvCodes(tender) {
-  return (tender.items || [])
-    .map((item) => item.classification?.id)
-    .filter(Boolean)
-    .join(", ");
-}
-
-function cpvList(tender) {
-  return [...new Set((tender.items || [])
-    .map((item) => item.classification?.id)
-    .filter(Boolean)
-    .map((code) => String(code).slice(0, 8)))];
-}
-
-function cpvLabel(code) {
-  const clean = String(code || "").slice(0, 8);
-  return cpvDescriptions[clean] ? `${clean} - ${cpvDescriptions[clean]}` : clean;
-}
-
-function cpvPrefix(code) {
-  const clean = String(code || "").slice(0, 8);
-  const significant = clean.replace(/0+$/, "");
-  return significant.length >= 2 ? significant : clean;
-}
-
-function rowMatchesSelectedCpv(row) {
-  if (!selectedCpvCodes.length) return true;
-  return selectedCpvCodes.some((selected) => {
-    const prefix = cpvPrefix(selected);
-    return row.cpvList.some((code) => code === selected || code.startsWith(prefix));
-  });
-}
-
-function eventFromRelease(release) {
-  const tags = release.tag || [];
-  const hasTag = (tag) => tags.includes(tag);
-  const awards = release.awards || [];
-  const unsuccessfulAward = awards.some((award) => award.status === "unsuccessful");
-
-  if (hasTag("tenderAmendment")) {
-    return {
-      type: "change",
-      label: "Промяна на процедура",
-      detail: "Промяна/уточнение по вече обявена процедура",
-    };
-  }
-
-  if (unsuccessfulAward) {
-    return {
-      type: "termination",
-      label: "Прекратяване",
-      detail: "Неуспешно възлагане или прекратена процедура",
-    };
-  }
-
-  if (hasTag("contract")) {
-    return {
-      type: "contract",
-      label: "Сключване на договор",
-      detail: "Публикувано възлагане и договор",
-    };
-  }
-
-  if (hasTag("contractAmendment")) {
-    return {
-      type: "other",
-      label: "Промяна на договор",
-      detail: "Събитие след сключване на договор",
-    };
-  }
-
-  if (hasTag("tender")) {
-    return {
-      type: "new",
-      label: "Ново обявена процедура",
-      detail: "Публикувано обявление за процедура",
-    };
-  }
-
-  return {
-    type: "other",
-    label: "Друго събитие",
-    detail: tags.length ? `OCDS tag: ${tags.join(", ")}` : "Няма уточнен тип събитие",
-  };
-}
-
-function flattenRelease(release) {
-  const tender = release.tender || {};
-  const buyer = buyerFrom(release);
-  const value = Number(tender.value?.amount);
-  const lots = tender.lots || [];
-  const tenderEnd = lots.find((lot) => lot.tenderPeriod?.endDate)?.tenderPeriod?.endDate;
-  const cpv = cpvCodes(tender);
-  const codes = cpvList(tender);
-  const title = tender.title || "";
-  const description = tender.description || lots.map((lot) => lot.description).filter(Boolean).join(" ");
-  const tenderId = tender.id || "";
-  const event = eventFromRelease(release);
-
-  return {
-    source: "ЦАИС ЕОП",
-    sourceKey: "eop",
-    id: release.id || release.ocid || tender.id || "",
-    tenderId,
-    ocid: release.ocid || "",
-    date: release.date || "",
-    buyer,
-    buyerId: (release.parties || []).find((item) => (item.roles || []).includes("buyer"))?.identifier?.id || "",
-    title,
-    description,
-    category: tender.mainProcurementCategory || lots[0]?.mainProcurementCategory || "",
-    method: tender.procurementMethod || "",
-    status: tender.status || "",
-    amount: Number.isFinite(value) ? value : null,
-    currency: tender.value?.currency || "EUR",
-    amountEur: Number.isFinite(value) ? value : null,
-    deadline: tender.tenderPeriod?.endDate || tenderEnd || "",
-    cpv,
-    cpvList: codes,
-    cpvText: codes.map(cpvLabel).join("; "),
-    url: procedureUrl(tenderId),
-    eventType: event.type,
-    eventLabel: event.label,
-    eventDetail: event.detail,
-    tags: (release.tag || []).join(", "),
-    searchBlob: normalize([buyer, title, description, cpv, release.id, release.ocid, tender.id].join(" ")),
-  };
-}
-
-async function loadEopRows(dateValue) {
-  const url = buildOpenDataUrl(dateValue);
-  let data = cache.get(`eop:${dateValue}`);
-  if (!data) {
-    const response = await fetch(url, { cache: "no-store" });
-    if (!response.ok) throw new Error(`ЦАИС ЕОП HTTP ${response.status}`);
-    data = await response.json();
-    cache.set(`eop:${dateValue}`, data);
-  }
-  return (data.releases || []).map(flattenRelease);
-}
-
-async function loadCpvDescriptions() {
-  try {
-    const response = await fetch("./cpv-bg.json", { cache: "force-cache" });
-    cpvDescriptions = await response.json();
-    populateCpvOptions();
-    renderSelectedCpv();
-  } catch {
-    cpvDescriptions = {};
-  }
-}
-
-function setMessage(text, type = "notice") {
-  elements.message.hidden = !text;
-  elements.message.textContent = text || "";
-  elements.message.dataset.type = type;
-}
-
-function setLoading(isLoading) {
-  elements.loadButton.disabled = isLoading;
-  elements.previousButton.disabled = isLoading;
-  elements.loadButton.textContent = isLoading ? "Зареждане..." : "Зареди данни";
-}
-
-function updateSourceStatus() {
-  elements.sourceStatus.textContent = `${allRows.length.toLocaleString("bg-BG")} записа от ЦАИС ЕОП`;
-}
-
-async function loadData(dateValue) {
-  const { dotted } = dateParts(dateValue);
-
-  setLoading(true);
-  setMessage("");
-  elements.sourceStatus.textContent = `Зареждане за ${dotted}`;
-  elements.activeDate.textContent = `Дата: ${dotted}`;
-
-  try {
-    allRows = await loadEopRows(dateValue);
-    populateBuyerOptions();
-    updateSourceStatus();
-    applyFilters();
-  } catch (error) {
-    allRows = [];
-    visibleRows = [];
-    renderRows();
-    updateStats();
-    elements.sourceStatus.textContent = "Няма заредени данни";
-    setMessage(
-      `Не успях да заредя данни за ${dotted}. ${error.message || error}`,
-      "error",
-    );
-  } finally {
-    setLoading(false);
-  }
-}
-
-function applyFilters() {
-  const buyerNeedle = normalize(elements.buyerFilter.value);
-  const subjectNeedle = normalize(elements.subjectFilter.value);
-  const eventType = elements.eventFilter.value;
-  const keywordNeedles = normalize(elements.keywordFilter.value)
-    .split(/\s+/)
-    .filter(Boolean);
-
-  visibleRows = allRows.filter((row) => {
-    const buyerMatch = !buyerNeedle || normalize(row.buyer).includes(buyerNeedle);
-    const subjectMatch =
-      !subjectNeedle || normalize([row.title, row.description].join(" ")).includes(subjectNeedle);
-    const eventMatch = !eventType || row.eventType === eventType;
-    const keywordMatch = keywordNeedles.every((word) => row.searchBlob.includes(word));
-    return buyerMatch && subjectMatch && eventMatch && keywordMatch && rowMatchesSelectedCpv(row);
-  });
-
-  visibleRows.sort((a, b) => {
-    const favoriteDelta = Number(isFavoriteBuyer(b.buyer)) - Number(isFavoriteBuyer(a.buyer));
-    if (favoriteDelta) return favoriteDelta;
-    return compareBySort(a, b);
-  });
-
-  renderRows();
-  updateStats();
-  renderFavorites();
-  renderSelectedCpv();
-  renderSortButtons();
-}
-
-function setSort(field) {
-  if (currentSort.field === field) {
-    currentSort.direction = currentSort.direction === "asc" ? "desc" : "asc";
-  } else {
-    currentSort = { field, direction: "asc" };
-  }
-  applyFilters();
-}
-
-function renderSortButtons() {
-  elements.sortButtons.forEach((button) => {
-    const active = button.dataset.sortField === currentSort.field;
-    button.classList.toggle("active", active);
-    button.setAttribute("aria-sort", active ? (currentSort.direction === "asc" ? "ascending" : "descending") : "none");
-    const indicator = button.querySelector(".sort-indicator");
-    if (indicator) indicator.textContent = active ? (currentSort.direction === "asc" ? "▲" : "▼") : "";
-  });
-}
-
-function updateStats() {
-  const totalValue = visibleRows.reduce((sum, row) => sum + (row.amount || 0), 0);
-  const buyers = new Set(visibleRows.map((row) => row.buyer).filter(Boolean));
-
-  elements.totalCount.textContent = allRows.length.toLocaleString("bg-BG");
-  elements.visibleCount.textContent = visibleRows.length.toLocaleString("bg-BG");
-  elements.buyerCount.textContent = buyers.size.toLocaleString("bg-BG");
-  elements.totalValue.textContent = formatMoney(totalValue, "EUR");
-}
-
-function eopVisibleRows() {
-  return visibleRows.filter((row) => row.sourceKey === "eop");
-}
-
-function renderRows() {
-  const rows = eopVisibleRows();
-  elements.eopCount.textContent = `${rows.length.toLocaleString("bg-BG")} записа`;
-  elements.eopSection.hidden = false;
-
-  if (!rows.length) {
-    elements.resultsBody.innerHTML = `<tr><td colspan="8" class="empty">${
-      allRows.length ? "Няма ЦАИС ЕОП записи по зададените филтри." : "Няма заредени ЦАИС ЕОП записи."
-    }</td></tr>`;
-    return;
-  }
-
-  elements.resultsBody.innerHTML = rows
-    .map((row) => {
-      const category = row.category || "неуточнена";
-      const value = row.amount === null ? "" : formatMoney(row.amount, row.currency);
-      const tier = valueTier(row.amountEur);
-      const cpv = row.cpv ? `<div class="meta">CPV: ${escapeHtml(row.cpvText || row.cpv)}</div>` : "";
-      const buyerId = row.buyerId ? `<div class="meta">ЕИК/ID: ${escapeHtml(row.buyerId)}</div>` : "";
-      const status = row.status ? `<div class="meta">Статус: ${escapeHtml(row.status)}</div>` : "";
-      const method = row.method ? `<div class="meta">Метод: ${escapeHtml(row.method)}</div>` : "";
-      const source = row.source ? `<div class="meta">Източник: ${escapeHtml(row.source)}</div>` : "";
-      const favorite = isFavoriteBuyer(row.buyer);
-      const eventClass = `event-${row.eventType || "other"}`;
-      const publishedDate = formatDateTime(row.date);
-
-      return `<tr class="${favorite ? "favorite-row" : ""}">
-        <td>${escapeHtml(publishedDate)}</td>
-        <td>
-          <div class="buyer-line">
-            <button class="favorite-toggle ${favorite ? "active" : ""}" type="button" data-buyer="${escapeHtml(row.buyer)}" title="${favorite ? "Премахни от любими" : "Добави в любими"}">${favorite ? "★" : "☆"}</button>
-            <div><strong>${escapeHtml(row.buyer || "Неуточнен възложител")}</strong>${buyerId}</div>
-          </div>
-        </td>
-        <td class="title-cell">
-          <strong>${escapeHtml(row.title || "Без заглавие")}</strong>
-          <p>${escapeHtml(row.description || "")}</p>
-          ${cpv}
-        </td>
-        <td><span class="event-chip ${escapeHtml(eventClass)}">${escapeHtml(row.eventLabel)}</span><div class="meta">${escapeHtml(row.eventDetail)}</div></td>
-        <td><a class="procedure-link" href="${escapeHtml(row.url)}" target="_blank" rel="noopener">Преглед</a></td>
-        <td><span class="chip">${escapeHtml(category)}</span>${source}${method}${status}</td>
-        <td><span class="value-badge value-${escapeHtml(tier)}" title="${escapeHtml(valueTierLabel(tier))}">${escapeHtml(value || "без стойност")}</span></td>
-        <td>${escapeHtml(formatDate(row.deadline))}</td>
-      </tr>`;
-    })
-    .join("");
-}
-
-function isFavoriteBuyer(buyer) {
-  const key = buyerKey(buyer);
-  return favoriteBuyers.some((item) => buyerKey(item) === key);
-}
-
-function addFavoriteBuyer(value) {
-  const buyer = String(value || "").trim();
-  if (!buyer) return;
-  if (!isFavoriteBuyer(buyer)) {
-    favoriteBuyers.push(buyer);
-    storeList("eop.favoriteBuyers", favoriteBuyers);
-  }
-  elements.favoriteInput.value = "";
-  applyFilters();
-}
-
-function removeFavoriteBuyer(value) {
-  const key = buyerKey(value);
-  favoriteBuyers = favoriteBuyers.filter((item) => buyerKey(item) !== key);
-  storeList("eop.favoriteBuyers", favoriteBuyers);
-  applyFilters();
-}
-
-function renderFavorites() {
-  if (!favoriteBuyers.length) {
-    elements.favoriteChips.innerHTML = `<span class="meta">Няма добавени любими възложители.</span>`;
-    return;
-  }
-
-  elements.favoriteChips.innerHTML = favoriteBuyers
-    .map(
-      (buyer) =>
-        `<span class="favorite-chip">${escapeHtml(buyer)} <button class="chip-remove" type="button" data-remove-favorite="${escapeHtml(buyer)}" title="Премахни">×</button></span>`,
-    )
-    .join("");
-}
-
-function populateBuyerOptions() {
-  const buyers = [...new Set(allRows.map((row) => row.buyer).filter(Boolean))].sort((a, b) =>
-    a.localeCompare(b, "bg"),
-  );
-  elements.buyerOptions.innerHTML = buyers.map((buyer) => `<option value="${escapeHtml(buyer)}"></option>`).join("");
-}
-
-function populateCpvOptions() {
-  const options = Object.entries(cpvDescriptions)
-    .map(([code, label]) => `<option value="${escapeHtml(code)}">${escapeHtml(label)}</option>`)
-    .join("");
-  elements.cpvOptions.innerHTML = options;
-}
-
-function parseCpvInput(value) {
-  const match = String(value || "").match(/\d{8}/);
-  return match ? match[0] : "";
-}
-
-function addSelectedCpv(value) {
-  const code = parseCpvInput(value);
-  if (!code) return;
-  if (!selectedCpvCodes.includes(code)) {
-    selectedCpvCodes.push(code);
-    storeList("eop.selectedCpvCodes", selectedCpvCodes);
-  }
-  elements.cpvInput.value = "";
-  applyFilters();
-}
-
-function removeSelectedCpv(code) {
-  selectedCpvCodes = selectedCpvCodes.filter((item) => item !== code);
-  storeList("eop.selectedCpvCodes", selectedCpvCodes);
-  applyFilters();
-}
-
-function renderSelectedCpv() {
-  if (!selectedCpvCodes.length) {
-    elements.selectedCpv.innerHTML = "";
-    return;
-  }
-
-  elements.selectedCpv.innerHTML = selectedCpvCodes
-    .map(
-      (code) =>
-        `<span class="filter-chip">${escapeHtml(cpvLabel(code))} <button class="chip-remove" type="button" data-remove-cpv="${escapeHtml(code)}" title="Премахни">×</button></span>`,
-    )
-    .join("");
+function normalize(value) {
+  return String(value ?? "")
+    .toLocaleLowerCase("bg-BG")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function escapeHtml(value) {
-  return String(value || "")
+  return String(value ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
@@ -637,110 +135,566 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
-function shiftDate(days) {
-  const date = new Date(`${elements.dateInput.value}T12:00:00`);
-  date.setDate(date.getDate() + days);
-  elements.dateInput.value = date.toISOString().slice(0, 10);
+function stripHtml(value) {
+  const node = document.createElement("div");
+  node.innerHTML = String(value ?? "");
+  return node.textContent.replace(/\s+/g, " ").trim();
 }
 
-function exportVisibleRows() {
-  const headers = ["source", "date", "buyer", "buyer_id", "title", "description", "event", "event_detail", "ocds_tags", "category", "amount", "currency", "deadline", "cpv", "cpv_description", "procedure_url", "ocid"];
-  const valueForCsv = (row, key) => {
-    switch (key) {
-      case "buyer_id":
-        return row.buyerId;
-      case "source":
-        return row.source;
-      case "event":
-        return row.eventLabel;
-      case "event_detail":
-        return row.eventDetail;
-      case "ocds_tags":
-        return row.tags;
-      case "cpv_description":
-        return row.cpvText;
-      case "procedure_url":
-        return row.url;
-      default:
-        return row[key];
-    }
+function parseWcfDate(value) {
+  if (!value) return null;
+  const match = String(value).match(/\/Date\((-?\d+)/);
+  if (match) return new Date(Number(match[1]));
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function formatDate(value, includeTime = false) {
+  const date = value instanceof Date ? value : parseWcfDate(value);
+  if (!date) return "—";
+  return new Intl.DateTimeFormat("bg-BG", {
+    timeZone: SOFIA_TIME_ZONE,
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    ...(includeTime ? { hour: "2-digit", minute: "2-digit" } : {}),
+  }).format(date);
+}
+
+function formatNumber(value, digits = 0) {
+  return new Intl.NumberFormat("bg-BG", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(value);
+}
+
+function getTimeZoneOffset(epochMs) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: SOFIA_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(epochMs));
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const representedAsUtc = Date.UTC(
+    Number(values.year),
+    Number(values.month) - 1,
+    Number(values.day),
+    Number(values.hour),
+    Number(values.minute),
+    Number(values.second),
+  );
+  return representedAsUtc - Math.floor(epochMs / 1000) * 1000;
+}
+
+function sofiaMidnightEpoch(dateValue) {
+  const [year, month, day] = dateValue.split("-").map(Number);
+  const utcGuess = Date.UTC(year, month - 1, day);
+  let candidate = utcGuess - getTimeZoneOffset(utcGuess);
+  candidate = utcGuess - getTimeZoneOffset(candidate);
+  return candidate;
+}
+
+function shiftDateValue(dateValue, days) {
+  const [year, month, day] = dateValue.split("-").map(Number);
+  const shifted = new Date(Date.UTC(year, month - 1, day + days));
+  return shifted.toISOString().slice(0, 10);
+}
+
+function yesterdayInSofia() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: SOFIA_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return shiftDateValue(`${values.year}-${values.month}-${values.day}`, -1);
+}
+
+function makeRequest(dateValue, startIndex, endIndex) {
+  const start = sofiaMidnightEpoch(dateValue);
+  const end = sofiaMidnightEpoch(shiftDateValue(dateValue, 1)) - 1;
+  return {
+    request: {
+      PublishStartDate: `/Date(${start})/`,
+      PublishEndDate: `/Date(${end})/`,
+      StartIndex: startIndex,
+      EndIndex: endIndex,
+      OrderColumn: "PublicationDate",
+      OrderAscending: false,
+    },
   };
-  const lines = [
-    headers.join(","),
-    ...visibleRows.map((row) =>
-      headers
-        .map((key) => {
-          const value = valueForCsv(row, key);
-          return `"${String(value ?? "").replaceAll('"', '""')}"`;
-        })
-        .join(","),
-    ),
-  ];
-  const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `cais-eop-${elements.dateInput.value}.csv`;
-  link.click();
-  URL.revokeObjectURL(url);
 }
 
-elements.loadButton.addEventListener("click", () => loadData(elements.dateInput.value));
-elements.previousButton.addEventListener("click", () => {
-  shiftDate(-1);
-  loadData(elements.dateInput.value);
-});
-elements.clearFilters.addEventListener("click", () => {
+async function fetchPage(dateValue, startIndex, endIndex) {
+  const response = await fetch(SEARCH_API, {
+    method: "POST",
+    mode: "cors",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(makeRequest(dateValue, startIndex, endIndex)),
+  });
+  if (!response.ok) {
+    throw new Error(`ЦАИС ЕОП върна HTTP ${response.status}.`);
+  }
+  const payload = await response.json();
+  return payload.d || payload;
+}
+
+async function fetchAllForDate(dateValue) {
+  if (state.cache.has(dateValue)) return state.cache.get(dateValue);
+
+  const firstPage = await fetchPage(dateValue, 1, PAGE_SIZE);
+  const total = Number(firstPage.ResultsCount || 0);
+  const rows = [...(firstPage.CurrentPageResults || [])];
+
+  for (let start = PAGE_SIZE + 1; start <= total; start += PAGE_SIZE) {
+    elements.sourceStatus.textContent = `Зареждане ${Math.min(start - 1, total)} / ${total}`;
+    const page = await fetchPage(dateValue, start, Math.min(start + PAGE_SIZE - 1, total));
+    rows.push(...(page.CurrentPageResults || []));
+  }
+
+  const uniqueRows = [...new Map(rows.map((row) => [String(row.TenderId || row.PublishedTenderGuid), row])).values()];
+  const normalizedRows = uniqueRows.map(mapApiRow);
+  state.cache.set(dateValue, normalizedRows);
+  return normalizedRows;
+}
+
+function amountInEur(amount, currency) {
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  if (currency === "EUR") return amount;
+  if (currency === "BGN") return amount / 1.95583;
+  return null;
+}
+
+function mapApiRow(row) {
+  const procedureType = Number(row.ProcedureType);
+  const amount = Number(row.TenderAmount);
+  const currency = currencyLabels[Number(row.TenderCurrency)] || "";
+  const description = stripHtml(row.TenderDescription);
+  const cpv = String(row.TenderMainCpv || "").replace(/[^0-9]/g, "").slice(0, 8);
+  return {
+    id: String(row.TenderId || row.PublishedTenderGuid || ""),
+    guid: String(row.PublishedTenderGuid || ""),
+    specialNumber: String(row.SpecialNumber || ""),
+    title: String(row.TenderName || "Без заглавие"),
+    description,
+    buyer: String(row.OrganizationName || "Непосочен възложител"),
+    buyerRegistryNumber: String(row.OwnerRegistryNumber || ""),
+    procedureType,
+    procedureLabel: procedureLabels[procedureType] || `Тип ${procedureType || "—"}`,
+    contractType: contractTypeLabels[Number(row.TypeOfContract)] || "Не е посочено",
+    cpv,
+    amount: Number.isFinite(amount) && amount > 0 ? amount : null,
+    amountEur: amountInEur(amount, currency),
+    currency,
+    published: parseWcfDate(row.PublicationDate),
+    deadline: parseWcfDate(row.OffersReceivingDeadline || row.Deadline),
+    status: String(row.PublishedTenderParticipationStatus || ""),
+    viewType: procedureType === MARKET_RESEARCH_TYPE ? "market" : "procurement",
+    sourceUrl: row.TenderId ? `https://app.eop.bg/today/${encodeURIComponent(row.TenderId)}` : "https://app.eop.bg/today",
+  };
+}
+
+function showMessage(text = "") {
+  elements.message.hidden = !text;
+  elements.message.textContent = text;
+}
+
+function setLoading(loading) {
+  state.loading = loading;
+  elements.loadButton.disabled = loading;
+  elements.previousButton.disabled = loading;
+  elements.dateInput.disabled = loading;
+  elements.loadButton.textContent = loading ? "Зареждане…" : "Зареди данни";
+}
+
+async function loadDate(dateValue = elements.dateInput.value) {
+  if (!dateValue || state.loading) return;
+  setLoading(true);
+  showMessage();
+  elements.sourceStatus.textContent = "Свързване с ЦАИС ЕОП…";
+  elements.activeDate.textContent = `Дата: ${formatDate(`${dateValue}T12:00:00`)}`;
+
+  try {
+    state.rows = await fetchAllForDate(dateValue);
+    const marketCount = state.rows.filter((row) => row.viewType === "market").length;
+    const procurementCount = state.rows.length - marketCount;
+    elements.sourceStatus.textContent = `Заредени ${formatNumber(state.rows.length)} записа`;
+    if (!state.rows.length) {
+      showMessage("За избраната дата няма публикувани обществени поръчки или пазарни консултации.");
+    }
+    updateBuyerOptions();
+    renderAll();
+    elements.sourceStatus.title = `${procurementCount} обществени поръчки и ${marketCount} пазарни консултации`;
+  } catch (error) {
+    console.error(error);
+    state.rows = [];
+    elements.sourceStatus.textContent = "Неуспешно зареждане";
+    showMessage(`Данните не могат да бъдат заредени. ${error.message || "Проверете връзката и опитайте отново."}`);
+    renderAll();
+  } finally {
+    setLoading(false);
+  }
+}
+
+function updateViewButtons() {
+  const counts = {
+    all: state.rows.length,
+    procurement: state.rows.filter((row) => row.viewType === "procurement").length,
+    market: state.rows.filter((row) => row.viewType === "market").length,
+  };
+  elements.allViewCount.textContent = formatNumber(counts.all);
+  elements.procurementViewCount.textContent = formatNumber(counts.procurement);
+  elements.marketViewCount.textContent = formatNumber(counts.market);
+  for (const button of elements.viewButtons) {
+    const active = button.dataset.view === state.currentView;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+}
+
+function cpvDescription(code) {
+  return state.cpvDictionary[code] || "";
+}
+
+function rowMatchesCpv(row, selected) {
+  if (!selected) return true;
+  return row.cpv.startsWith(selected.code) || normalize(cpvDescription(row.cpv)).includes(normalize(selected.label));
+}
+
+function getFilteredRows() {
+  const buyer = normalize(elements.buyerFilter.value);
+  const subject = normalize(elements.subjectFilter.value);
+  const keyword = normalize(elements.keywordFilter.value);
+
+  return state.rows.filter((row) => {
+    if (state.currentView !== "all" && row.viewType !== state.currentView) return false;
+    if (buyer && !normalize(row.buyer).includes(buyer)) return false;
+    if (subject && !normalize(row.title).includes(subject)) return false;
+    const searchable = normalize([
+      row.title,
+      row.description,
+      row.buyer,
+      row.buyerRegistryNumber,
+      row.specialNumber,
+      row.id,
+      row.cpv,
+      cpvDescription(row.cpv),
+      row.procedureLabel,
+      row.contractType,
+    ].join(" "));
+    if (keyword && !searchable.includes(keyword)) return false;
+    if (state.selectedCpvs.length && !state.selectedCpvs.some((selected) => rowMatchesCpv(row, selected))) return false;
+    return true;
+  });
+}
+
+function favoriteRank(row) {
+  return state.favorites.some((favorite) => normalize(favorite) === normalize(row.buyer)) ? 1 : 0;
+}
+
+function sortValue(row, field) {
+  if (field === "buyer") return normalize(row.buyer);
+  if (field === "title") return normalize(row.title);
+  if (field === "amount") return row.amountEur ?? -1;
+  if (field === "deadline") return row.deadline?.getTime() ?? Number.MAX_SAFE_INTEGER;
+  return row.published?.getTime() ?? 0;
+}
+
+function sortRows(rows) {
+  return [...rows].sort((a, b) => {
+    const favoriteDifference = favoriteRank(b) - favoriteRank(a);
+    if (favoriteDifference) return favoriteDifference;
+    const aValue = sortValue(a, state.sortField);
+    const bValue = sortValue(b, state.sortField);
+    const result = typeof aValue === "string" ? aValue.localeCompare(bValue, "bg-BG") : aValue - bValue;
+    return state.sortDirection === "asc" ? result : -result;
+  });
+}
+
+function valueClass(amount) {
+  if (!Number.isFinite(amount)) return "value-unknown";
+  if (amount <= 20000) return "value-low";
+  if (amount <= 50000) return "value-medium";
+  if (amount <= 100000) return "value-high";
+  return "value-critical";
+}
+
+function formatAmount(row) {
+  if (!Number.isFinite(row.amount)) return "Не е посочена";
+  return `${formatNumber(row.amount, 2)} ${escapeHtml(row.currency || "")}`.trim();
+}
+
+function isFavorite(buyer) {
+  return state.favorites.some((favorite) => normalize(favorite) === normalize(buyer));
+}
+
+function renderRows(rows) {
+  if (!rows.length) {
+    elements.resultsBody.innerHTML = '<tr><td colspan="8" class="empty">Няма записи, които отговарят на избрания изглед и филтрите.</td></tr>';
+    return;
+  }
+
+  elements.resultsBody.innerHTML = rows.map((row) => {
+    const favorite = isFavorite(row.buyer);
+    const typeLabel = row.viewType === "market" ? "Пазарна консултация" : "Обществена поръчка";
+    const cpvLabel = row.cpv ? `${row.cpv}${cpvDescription(row.cpv) ? ` — ${cpvDescription(row.cpv)}` : ""}` : "CPV не е посочен";
+    return `
+      <tr class="${favorite ? "favorite-row" : ""}">
+        <td>
+          <strong>${escapeHtml(formatDate(row.published, true))}</strong>
+          ${row.specialNumber ? `<div class="meta">${escapeHtml(row.specialNumber)}</div>` : ""}
+        </td>
+        <td>
+          <div class="buyer-line">
+            <button type="button" class="favorite-toggle ${favorite ? "active" : ""}" data-favorite-buyer="${escapeHtml(row.buyer)}" title="${favorite ? "Премахни от любими" : "Добави в любими"}" aria-label="${favorite ? "Премахни от любими" : "Добави в любими"}">${favorite ? "★" : "☆"}</button>
+            <div><strong>${escapeHtml(row.buyer)}</strong>${row.buyerRegistryNumber ? `<div class="meta">ЕИК: ${escapeHtml(row.buyerRegistryNumber)}</div>` : ""}</div>
+          </div>
+        </td>
+        <td class="title-cell">
+          <strong>${escapeHtml(row.title)}</strong>
+          ${row.description ? `<p>${escapeHtml(row.description)}</p>` : ""}
+        </td>
+        <td><span class="event-chip event-${row.viewType}">${typeLabel}</span></td>
+        <td>
+          <a class="procedure-link" href="${escapeHtml(row.sourceUrl)}" target="_blank" rel="noopener noreferrer">Отвори</a>
+          ${row.status ? `<div class="meta">${escapeHtml(row.status)}</div>` : ""}
+        </td>
+        <td>
+          <strong>${escapeHtml(row.procedureLabel)}</strong>
+          <div class="meta">${escapeHtml(row.contractType)}</div>
+          <div class="meta" title="${escapeHtml(cpvLabel)}">${escapeHtml(cpvLabel)}</div>
+        </td>
+        <td><span class="value-badge ${valueClass(row.amountEur)}">${formatAmount(row)}</span></td>
+        <td>${escapeHtml(formatDate(row.deadline, true))}</td>
+      </tr>`;
+  }).join("");
+}
+
+function renderStats(rows) {
+  const uniqueBuyers = new Set(rows.map((row) => normalize(row.buyer)).filter(Boolean));
+  const totalEur = rows.reduce((sum, row) => sum + (row.amountEur || 0), 0);
+  elements.totalCount.textContent = formatNumber(state.rows.length);
+  elements.visibleCount.textContent = formatNumber(rows.length);
+  elements.buyerCount.textContent = formatNumber(uniqueBuyers.size);
+  elements.totalValue.textContent = `${formatNumber(totalEur, 0)} EUR`;
+  elements.eopCount.textContent = `${formatNumber(rows.length)} ${rows.length === 1 ? "запис" : "записа"}`;
+}
+
+function renderSortIndicators() {
+  for (const button of elements.sortButtons) {
+    const active = button.dataset.sortField === state.sortField;
+    button.classList.toggle("active", active);
+    const indicator = button.querySelector(".sort-indicator");
+    indicator.textContent = active ? (state.sortDirection === "asc" ? "↑" : "↓") : "";
+  }
+}
+
+function renderAll() {
+  updateViewButtons();
+  state.visibleRows = sortRows(getFilteredRows());
+  renderRows(state.visibleRows);
+  renderStats(state.visibleRows);
+  renderSortIndicators();
+  renderFavoriteChips();
+  renderSelectedCpvs();
+}
+
+function updateBuyerOptions() {
+  const buyers = [...new Set(state.rows.map((row) => row.buyer).filter(Boolean))].sort((a, b) => a.localeCompare(b, "bg-BG"));
+  elements.buyerOptions.innerHTML = buyers.map((buyer) => `<option value="${escapeHtml(buyer)}"></option>`).join("");
+}
+
+function toggleFavorite(buyer) {
+  const index = state.favorites.findIndex((favorite) => normalize(favorite) === normalize(buyer));
+  if (index >= 0) state.favorites.splice(index, 1);
+  else state.favorites.push(buyer);
+  state.favorites.sort((a, b) => a.localeCompare(b, "bg-BG"));
+  saveFavorites();
+  renderAll();
+}
+
+function renderFavoriteChips() {
+  if (!state.favorites.length) {
+    elements.favoriteChips.innerHTML = '<span class="meta">Все още няма добавени любими възложители.</span>';
+    return;
+  }
+  elements.favoriteChips.innerHTML = state.favorites.map((buyer) => `
+    <span class="favorite-chip">${escapeHtml(buyer)}
+      <button type="button" class="chip-remove" data-remove-favorite="${escapeHtml(buyer)}" aria-label="Премахни ${escapeHtml(buyer)}">×</button>
+    </span>`).join("");
+}
+
+function findCpv(input) {
+  const raw = input.trim();
+  const code = raw.replace(/[^0-9]/g, "").slice(0, 8);
+  if (code) return { code, label: state.cpvDictionary[code] || raw.replace(/^\d{8}\s*[—-]?\s*/, "") };
+  const wanted = normalize(raw);
+  const match = Object.entries(state.cpvDictionary).find(([, description]) => normalize(description).includes(wanted));
+  return match ? { code: match[0], label: match[1] } : null;
+}
+
+function addCpvFilter() {
+  if (!elements.cpvInput.value.trim()) return;
+  const selected = findCpv(elements.cpvInput.value);
+  if (!selected) {
+    showMessage("Не е намерен CPV код или описание. Опитайте с 8-цифрен код или изберете предложение.");
+    return;
+  }
+  if (!state.selectedCpvs.some((item) => item.code === selected.code)) state.selectedCpvs.push(selected);
+  elements.cpvInput.value = "";
+  showMessage();
+  renderAll();
+}
+
+function renderSelectedCpvs() {
+  elements.selectedCpv.innerHTML = state.selectedCpvs.map((item) => `
+    <span class="filter-chip">${escapeHtml(item.code)}${item.label ? ` — ${escapeHtml(item.label)}` : ""}
+      <button type="button" class="chip-remove" data-remove-cpv="${escapeHtml(item.code)}" aria-label="Премахни CPV ${escapeHtml(item.code)}">×</button>
+    </span>`).join("");
+}
+
+function clearFilters() {
+  state.currentView = "all";
+  state.selectedCpvs = [];
   elements.buyerFilter.value = "";
   elements.subjectFilter.value = "";
   elements.keywordFilter.value = "";
-  elements.eventFilter.value = "";
-  currentSort = { field: null, direction: "asc" };
-  selectedCpvCodes = [];
-  storeList("eop.selectedCpvCodes", selectedCpvCodes);
-  applyFilters();
+  elements.cpvInput.value = "";
+  showMessage();
+  renderAll();
+}
+
+function csvCell(value) {
+  return `"${String(value ?? "").replaceAll('"', '""')}"`;
+}
+
+function exportCsv() {
+  const headers = ["вид", "публикувана", "възложител", "ЕИК", "предмет", "описание", "тип процедура", "категория", "CPV", "стойност", "валута", "срок", "идентификатор", "линк"];
+  const lines = [headers.map(csvCell).join(",")];
+  for (const row of state.visibleRows) {
+    lines.push([
+      row.viewType === "market" ? "Пазарна консултация" : "Обществена поръчка",
+      formatDate(row.published, true),
+      row.buyer,
+      row.buyerRegistryNumber,
+      row.title,
+      row.description,
+      row.procedureLabel,
+      row.contractType,
+      row.cpv,
+      row.amount ?? "",
+      row.currency,
+      formatDate(row.deadline, true),
+      row.specialNumber || row.id,
+      row.sourceUrl,
+    ].map(csvCell).join(","));
+  }
+  const blob = new Blob(["\uFEFF", lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `cais-eop-${elements.dateInput.value || "export"}-${state.currentView}.csv`;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+async function loadCpvDictionary() {
+  try {
+    const response = await fetch("./cpv-bg.json");
+    if (!response.ok) throw new Error("CPV речникът не е достъпен.");
+    state.cpvDictionary = await response.json();
+    const topLevel = Object.entries(state.cpvDictionary)
+      .filter(([code]) => code.endsWith("000000") || code.endsWith("00000"))
+      .slice(0, 1800);
+    elements.cpvOptions.innerHTML = topLevel.map(([code, label]) => `<option value="${escapeHtml(code)} — ${escapeHtml(label)}"></option>`).join("");
+  } catch (error) {
+    console.warn(error);
+  }
+}
+
+elements.loadButton.addEventListener("click", () => loadDate());
+elements.dateInput.addEventListener("change", () => loadDate());
+elements.previousButton.addEventListener("click", () => {
+  elements.dateInput.value = shiftDateValue(elements.dateInput.value || yesterdayInSofia(), -1);
+  loadDate();
 });
-elements.exportCsv.addEventListener("click", exportVisibleRows);
-elements.addFavorite.addEventListener("click", () => addFavoriteBuyer(elements.favoriteInput.value));
-elements.favoriteInput.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") addFavoriteBuyer(elements.favoriteInput.value);
-});
-elements.addCpv.addEventListener("click", () => addSelectedCpv(elements.cpvInput.value));
+
+for (const input of [elements.buyerFilter, elements.subjectFilter, elements.keywordFilter]) {
+  input.addEventListener("input", renderAll);
+}
+
+for (const button of elements.viewButtons) {
+  button.addEventListener("click", () => {
+    state.currentView = button.dataset.view;
+    renderAll();
+  });
+}
+
+for (const button of elements.sortButtons) {
+  button.addEventListener("click", () => {
+    const field = button.dataset.sortField;
+    if (state.sortField === field) state.sortDirection = state.sortDirection === "asc" ? "desc" : "asc";
+    else {
+      state.sortField = field;
+      state.sortDirection = field === "buyer" || field === "title" ? "asc" : "desc";
+    }
+    renderAll();
+  });
+}
+
+for (const button of elements.collapseButtons) {
+  button.addEventListener("click", () => {
+    const section = document.querySelector(`#${button.dataset.collapseTarget}Section`);
+    const collapsed = section.classList.toggle("collapsed");
+    button.textContent = collapsed ? "Разгъни" : "Свий";
+  });
+}
+
+elements.addCpv.addEventListener("click", addCpvFilter);
 elements.cpvInput.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") addSelectedCpv(elements.cpvInput.value);
-});
-elements.resultsBody.addEventListener("click", (event) => {
-  const button = event.target.closest("[data-buyer]");
-  if (!button) return;
-  const buyer = button.dataset.buyer;
-  if (isFavoriteBuyer(buyer)) removeFavoriteBuyer(buyer);
-  else addFavoriteBuyer(buyer);
-});
-elements.favoriteChips.addEventListener("click", (event) => {
-  const button = event.target.closest("[data-remove-favorite]");
-  if (button) removeFavoriteBuyer(button.dataset.removeFavorite);
+  if (event.key === "Enter") {
+    event.preventDefault();
+    addCpvFilter();
+  }
 });
 elements.selectedCpv.addEventListener("click", (event) => {
   const button = event.target.closest("[data-remove-cpv]");
-  if (button) removeSelectedCpv(button.dataset.removeCpv);
-});
-elements.collapseToggles.forEach((button) => {
-  button.addEventListener("click", () => toggleSection(button.dataset.collapseTarget));
-});
-
-[elements.buyerFilter, elements.subjectFilter, elements.keywordFilter].forEach((input) => {
-  input.addEventListener("input", applyFilters);
-});
-elements.eventFilter.addEventListener("input", applyFilters);
-elements.eventFilter.addEventListener("change", applyFilters);
-elements.sortButtons.forEach((button) => {
-  button.addEventListener("click", () => setSort(button.dataset.sortField));
+  if (!button) return;
+  state.selectedCpvs = state.selectedCpvs.filter((item) => item.code !== button.dataset.removeCpv);
+  renderAll();
 });
 
-loadCpvDescriptions();
-renderFavorites();
-renderSelectedCpv();
-renderSortButtons();
-applyCollapsedState();
-elements.dateInput.value = yesterdayInputValue();
-loadData(elements.dateInput.value);
+elements.addFavorite.addEventListener("click", () => {
+  const buyer = elements.favoriteInput.value.trim();
+  if (!buyer) return;
+  if (!isFavorite(buyer)) toggleFavorite(buyer);
+  elements.favoriteInput.value = "";
+});
+elements.favoriteInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    elements.addFavorite.click();
+  }
+});
+elements.favoriteChips.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-remove-favorite]");
+  if (button) toggleFavorite(button.dataset.removeFavorite);
+});
+elements.resultsBody.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-favorite-buyer]");
+  if (button) toggleFavorite(button.dataset.favoriteBuyer);
+});
+
+elements.clearFilters.addEventListener("click", clearFilters);
+elements.exportCsv.addEventListener("click", exportCsv);
+
+elements.dateInput.value = yesterdayInSofia();
+renderFavoriteChips();
+renderSelectedCpvs();
+loadCpvDictionary();
+loadDate();
