@@ -13,22 +13,29 @@
           <p class="eyebrow">Отворени данни</p>
           <h1>Обществени поръчки и пазарни консултации</h1>
           <p class="subtitle">
-            Всички записи, публикувани в ЦАИС ЕОП за избран ден, с отделен изглед по вид и подробни филтри.
+            Дневен преглед на обществените поръчки от отворените данни на АОП.
           </p>
         </div>
-        <div class="source-pill" id="sourceStatus">Готов за зареждане</div>
+        <div class="source-pill" id="sourceStatus" role="status">Готов за зареждане</div>
       </header>
 
       <section class="view-switch" aria-label="Избор на изглед">
         <button type="button" class="view-button active" data-view="all" aria-pressed="true">
-          Всички <span id="allViewCount" class="view-count">0</span>
+          Всички налични <span id="allViewCount" class="view-count">—</span>
         </button>
         <button type="button" class="view-button" data-view="procurement" aria-pressed="false">
-          Обществени поръчки <span id="procurementViewCount" class="view-count">0</span>
+          Обществени поръчки <span id="procurementViewCount" class="view-count">—</span>
         </button>
         <button type="button" class="view-button" data-view="market" aria-pressed="false">
-          Пазарни консултации <span id="marketViewCount" class="view-count">0</span>
+          Пазарни консултации
         </button>
+      </section>
+
+      <section id="marketNotice" class="message" aria-label="Достъп до пазарните консултации">
+        Дневните файлове на АОП съдържат данни за обществените поръчки.
+        За пазарни консултации отворете
+        <a href="https://app.eop.bg/today" target="_blank" rel="noopener noreferrer">Регистъра на ЦАИС ЕОП</a>
+        и използвайте „Разширено търсене“ с типа „Пазарни консултации“ и избраната дата.
       </section>
 
       <section class="controls" aria-label="Филтри">
@@ -48,7 +55,7 @@
         </label>
         <label>
           Ключови думи
-          <input id="keywordFilter" type="search" placeholder="Търси в описание, CPV, идентификатори..." autocomplete="off" />
+          <input id="keywordFilter" type="search" placeholder="Търси по предмет, CPV, идентификатори..." autocomplete="off" />
         </label>
         <label class="wide-control">
           CPV кодове
@@ -110,7 +117,7 @@
         <span><i class="legend-dot value-critical"></i>над 100 000 EUR</span>
       </section>
 
-      <section id="message" class="message" hidden></section>
+      <section id="message" class="message" role="status" hidden></section>
 
       <section id="eopSection" class="data-section">
         <div class="section-heading">
@@ -145,6 +152,6 @@
 
     </main>
 
-    <script src="./app.js"></script>
+    <script src="./app.js?v=20261130-open-data"></script>
   </body>
 </html>
