@@ -1,61 +1,7 @@
-const SEARCH_API = "https://service.eop.bg/NX1Service.svc/GetPublishedTendersAdvancedSearchResult";
-const MARKET_RESEARCH_TYPE = 19;
-const PAGE_SIZE = 1000;
+const OPEN_DATA_BASE = "https://storage.eop.bg";
+const EOP_REGISTER = "https://app.eop.bg/today";
 const SOFIA_TIME_ZONE = "Europe/Sofia";
 const FAVORITES_KEY = "eop-dashboard-favorite-buyers";
-
-const procedureLabels = {
-  1: "Частна процедура",
-  2: "Открита процедура",
-  3: "Ограничена процедура",
-  4: "Състезателна процедура с договаряне",
-  5: "Договаряне с предварителна покана",
-  6: "Състезателен диалог",
-  7: "Партньорство за иновации",
-  8: "Ускорена ограничена процедура",
-  9: "Процедура на договаряне",
-  10: "Ускорено договаряне",
-  11: "Конкурс за проект",
-  12: "Публично състезание",
-  13: "Пряко договаряне",
-  14: "Събиране на оферти с обява",
-  15: "Покана до определени стопански субекти",
-  16: "Вътрешен конкурентен избор по рамково споразумение",
-  17: "Квалификационна система",
-  18: "Динамична система за покупки",
-  19: "Пазарна консултация",
-  20: "Ограничена процедура по квалификационна система",
-  21: "Ограничена процедура по динамична система",
-  22: "Договаряне по квалификационна система",
-  23: "Събиране на заявки",
-  24: "Ограничен конкурс за проект",
-};
-
-const contractTypeLabels = {
-  0: "Не е посочено",
-  1: "Услуги",
-  2: "Доставки",
-  3: "Строителство",
-};
-
-const currencyLabels = {
-  1: "EUR",
-  2: "USD",
-  3: "BGN",
-  4: "NOK",
-  5: "GBP",
-  6: "ISK",
-  8: "CHF",
-  9: "SEK",
-  10: "JPY",
-  16: "RON",
-  17: "CZK",
-  18: "DKK",
-  19: "PLN",
-  20: "HUF",
-  21: "MKD",
-  22: "TRY",
-};
 
 const elements = {
   dateInput: document.querySelector("#dateInput"),
@@ -85,7 +31,8 @@ const elements = {
   resultsBody: document.querySelector("#resultsBody"),
   allViewCount: document.querySelector("#allViewCount"),
   procurementViewCount: document.querySelector("#procurementViewCount"),
-  marketViewCount: document.querySelector("#marketViewCount"),
+  marketNotice: document.querySelector("#marketNotice"),
+  eopSection: document.querySelector("#eopSection"),
   viewButtons: [...document.querySelectorAll("[data-view]")],
   sortButtons: [...document.querySelectorAll("[data-sort-field]")],
   collapseButtons: [...document.querySelectorAll("[data-collapse-target]")],
@@ -98,10 +45,10 @@ const state = {
   selectedCpvs: [],
   favorites: readFavorites(),
   cpvDictionary: {},
-  cache: new Map(),
   sortField: "published",
   sortDirection: "desc",
   loading: false,
+  dataLoaded: false,
 };
 
 function readFavorites() {
@@ -135,22 +82,22 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
-function stripHtml(value) {
-  const node = document.createElement("div");
-  node.innerHTML = String(value ?? "");
-  return node.textContent.replace(/\s+/g, " ").trim();
-}
-
-function parseWcfDate(value) {
+function parseExportDate(value) {
   if (!value) return null;
-  const match = String(value).match(/\/Date\((-?\d+)/);
-  if (match) return new Date(Number(match[1]));
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+  const text = String(value).replace(/(\.\d{3})\d+/, "$1");
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)) {
+    const date = new Date(text);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+  // The JSON export gives publication times and deadlines in Bulgarian local time.
+  const wallTime = Date.parse(`${text}Z`);
+  if (!Number.isFinite(wallTime)) return null;
+  const estimate = wallTime - getTimeZoneOffset(wallTime);
+  return new Date(wallTime - getTimeZoneOffset(estimate));
 }
 
 function formatDate(value, includeTime = false) {
-  const date = value instanceof Date ? value : parseWcfDate(value);
+  const date = value instanceof Date ? value : parseExportDate(value);
   if (!date) return "—";
   return new Intl.DateTimeFormat("bg-BG", {
     timeZone: SOFIA_TIME_ZONE,
@@ -191,14 +138,6 @@ function getTimeZoneOffset(epochMs) {
   return representedAsUtc - Math.floor(epochMs / 1000) * 1000;
 }
 
-function sofiaMidnightEpoch(dateValue) {
-  const [year, month, day] = dateValue.split("-").map(Number);
-  const utcGuess = Date.UTC(year, month - 1, day);
-  let candidate = utcGuess - getTimeZoneOffset(utcGuess);
-  candidate = utcGuess - getTimeZoneOffset(candidate);
-  return candidate;
-}
-
 function shiftDateValue(dateValue, days) {
   const [year, month, day] = dateValue.split("-").map(Number);
   const shifted = new Date(Date.UTC(year, month - 1, day + days));
@@ -216,52 +155,24 @@ function yesterdayInSofia() {
   return shiftDateValue(`${values.year}-${values.month}-${values.day}`, -1);
 }
 
-function makeRequest(dateValue, startIndex, endIndex) {
-  const start = sofiaMidnightEpoch(dateValue);
-  const end = sofiaMidnightEpoch(shiftDateValue(dateValue, 1)) - 1;
-  return {
-    request: {
-      PublishStartDate: `/Date(${start})/`,
-      PublishEndDate: `/Date(${end})/`,
-      StartIndex: startIndex,
-      EndIndex: endIndex,
-      OrderColumn: "PublicationDate",
-      OrderAscending: false,
-    },
-  };
-}
-
-async function fetchPage(dateValue, startIndex, endIndex) {
-  const response = await fetch(SEARCH_API, {
-    method: "POST",
-    mode: "cors",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(makeRequest(dateValue, startIndex, endIndex)),
-  });
-  if (!response.ok) {
-    throw new Error(`ЦАИС ЕОП върна HTTP ${response.status}.`);
-  }
-  const payload = await response.json();
-  return payload.d || payload;
-}
-
 async function fetchAllForDate(dateValue) {
-  if (state.cache.has(dateValue)) return state.cache.get(dateValue);
-
-  const firstPage = await fetchPage(dateValue, 1, PAGE_SIZE);
-  const total = Number(firstPage.ResultsCount || 0);
-  const rows = [...(firstPage.CurrentPageResults || [])];
-
-  for (let start = PAGE_SIZE + 1; start <= total; start += PAGE_SIZE) {
-    elements.sourceStatus.textContent = `Зареждане ${Math.min(start - 1, total)} / ${total}`;
-    const page = await fetchPage(dateValue, start, Math.min(start + PAGE_SIZE - 1, total));
-    rows.push(...(page.CurrentPageResults || []));
+  const dateLabel = dateValue.split("-").reverse().join(".");
+  const fileName = `Автоматично генерирани данни за поръчки, публикувани в ЦАИС ЕОП на ${dateLabel}.json`;
+  const url = `${OPEN_DATA_BASE}/open-data-${dateValue}/${encodeURIComponent(fileName)}`;
+  const response = await fetch(url, { cache: "no-cache", signal: AbortSignal.timeout(20000) });
+  if (response.status === 403 || response.status === 404) return null;
+  if (!response.ok) {
+    throw new Error(`Публичният архив на АОП върна HTTP ${response.status}.`);
+  }
+  const rows = await response.json();
+  if (!Array.isArray(rows) || rows.some((row) => !row?.tenderId || typeof row.subject !== "string")) {
+    throw new Error("Дневният файл е в непознат формат.");
   }
 
-  const uniqueRows = [...new Map(rows.map((row) => [String(row.TenderId || row.PublishedTenderGuid), row])).values()];
-  const normalizedRows = uniqueRows.map(mapApiRow);
-  state.cache.set(dateValue, normalizedRows);
-  return normalizedRows;
+  // Lot rows carry their own IDs and values. The parent row represents the whole procedure.
+  const procedures = rows.filter((row) => row.isLot !== "Да" && !String(row.lotIdentifier ?? "").trim());
+  const uniqueRows = new Map(procedures.map((row) => [String(row.tenderId), row]));
+  return [...uniqueRows.values()].map(mapOpenDataRow);
 }
 
 function amountInEur(amount, currency) {
@@ -271,32 +182,27 @@ function amountInEur(amount, currency) {
   return null;
 }
 
-function mapApiRow(row) {
-  const procedureType = Number(row.ProcedureType);
-  const amount = Number(row.TenderAmount);
-  const currency = currencyLabels[Number(row.TenderCurrency)] || "";
-  const description = stripHtml(row.TenderDescription);
-  const cpv = String(row.TenderMainCpv || "").replace(/[^0-9]/g, "").slice(0, 8);
+function mapOpenDataRow(row) {
+  const amount = Number(String(row.estimatedValue ?? "").replace(/\s/g, "").replace(",", "."));
+  const currency = String(row.currency || "").trim().toUpperCase();
+  const id = String(row.tenderId);
   return {
-    id: String(row.TenderId || row.PublishedTenderGuid || ""),
-    guid: String(row.PublishedTenderGuid || ""),
-    specialNumber: String(row.SpecialNumber || ""),
-    title: String(row.TenderName || "Без заглавие"),
-    description,
-    buyer: String(row.OrganizationName || "Непосочен възложител"),
-    buyerRegistryNumber: String(row.OwnerRegistryNumber || ""),
-    procedureType,
-    procedureLabel: procedureLabels[procedureType] || `Тип ${procedureType || "—"}`,
-    contractType: contractTypeLabels[Number(row.TypeOfContract)] || "Не е посочено",
-    cpv,
+    id,
+    specialNumber: String(row.uniqueProcurementNumber || ""),
+    title: row.subject.trim() || "Без заглавие",
+    description: String(row.noticeType || ""),
+    buyer: String(row.buyerName || "Непосочен възложител"),
+    buyerRegistryNumber: String(row.buyerRegistryNumber || ""),
+    procedureLabel: String(row.procedureType || "Не е посочена"),
+    contractType: String(row.typeOfContract || "Не е посочено"),
+    cpv: String(row.mainCpvCode || "").replace(/[^0-9]/g, "").slice(0, 8),
+    cpvLabel: String(row.mainCpvDescription || ""),
     amount: Number.isFinite(amount) && amount > 0 ? amount : null,
     amountEur: amountInEur(amount, currency),
     currency,
-    published: parseWcfDate(row.PublicationDate),
-    deadline: parseWcfDate(row.OffersReceivingDeadline || row.Deadline),
-    status: String(row.PublishedTenderParticipationStatus || ""),
-    viewType: procedureType === MARKET_RESEARCH_TYPE ? "market" : "procurement",
-    sourceUrl: row.TenderId ? `https://app.eop.bg/today/${encodeURIComponent(row.TenderId)}` : "https://app.eop.bg/today",
+    published: parseExportDate(row.publicationDate),
+    deadline: parseExportDate(row.submissionDeadline),
+    sourceUrl: `${EOP_REGISTER}/${encodeURIComponent(id)}`,
   };
 }
 
@@ -316,41 +222,40 @@ function setLoading(loading) {
 async function loadDate(dateValue = elements.dateInput.value) {
   if (!dateValue || state.loading) return;
   setLoading(true);
+  state.dataLoaded = false;
+  state.rows = [];
+  updateBuyerOptions();
+  renderAll();
   showMessage();
-  elements.sourceStatus.textContent = "Свързване с ЦАИС ЕОП…";
+  elements.sourceStatus.textContent = "Зареждане от отворените данни на АОП…";
   elements.activeDate.textContent = `Дата: ${formatDate(`${dateValue}T12:00:00`)}`;
 
   try {
-    state.rows = await fetchAllForDate(dateValue);
-    const marketCount = state.rows.filter((row) => row.viewType === "market").length;
-    const procurementCount = state.rows.length - marketCount;
-    elements.sourceStatus.textContent = `Заредени ${formatNumber(state.rows.length)} записа`;
-    if (!state.rows.length) {
-      showMessage("За избраната дата няма публикувани обществени поръчки или пазарни консултации.");
+    const rows = await fetchAllForDate(dateValue);
+    if (rows === null) {
+      elements.sourceStatus.textContent = "Дневният файл е недостъпен";
+      showMessage("Дневният файл на АОП за тази дата е недостъпен. Изберете по-ранна дата или проверете отново по-късно.");
+      return;
     }
+    state.rows = rows;
+    state.dataLoaded = true;
+    elements.sourceStatus.textContent = `Заредени поръчки: ${formatNumber(rows.length)}`;
+    if (!rows.length) showMessage("Дневният файл на АОП е празен за избраната дата.");
     updateBuyerOptions();
-    renderAll();
-    elements.sourceStatus.title = `${procurementCount} обществени поръчки и ${marketCount} пазарни консултации`;
   } catch (error) {
     console.error(error);
-    state.rows = [];
     elements.sourceStatus.textContent = "Неуспешно зареждане";
     showMessage(`Данните не могат да бъдат заредени. ${error.message || "Проверете връзката и опитайте отново."}`);
-    renderAll();
   } finally {
     setLoading(false);
+    renderAll();
   }
 }
 
 function updateViewButtons() {
-  const counts = {
-    all: state.rows.length,
-    procurement: state.rows.filter((row) => row.viewType === "procurement").length,
-    market: state.rows.filter((row) => row.viewType === "market").length,
-  };
-  elements.allViewCount.textContent = formatNumber(counts.all);
-  elements.procurementViewCount.textContent = formatNumber(counts.procurement);
-  elements.marketViewCount.textContent = formatNumber(counts.market);
+  const count = state.dataLoaded ? formatNumber(state.rows.length) : "—";
+  elements.allViewCount.textContent = count;
+  elements.procurementViewCount.textContent = count;
   for (const button of elements.viewButtons) {
     const active = button.dataset.view === state.currentView;
     button.classList.toggle("active", active);
@@ -363,17 +268,18 @@ function cpvDescription(code) {
 }
 
 function rowMatchesCpv(row, selected) {
-  if (!selected) return true;
-  return row.cpv.startsWith(selected.code) || normalize(cpvDescription(row.cpv)).includes(normalize(selected.label));
+  const label = normalize(selected.label);
+  return row.cpv.startsWith(selected.code) ||
+    (label !== "" && normalize(row.cpvLabel || cpvDescription(row.cpv)).includes(label));
 }
 
 function getFilteredRows() {
+  if (state.currentView === "market") return [];
   const buyer = normalize(elements.buyerFilter.value);
   const subject = normalize(elements.subjectFilter.value);
   const keyword = normalize(elements.keywordFilter.value);
 
   return state.rows.filter((row) => {
-    if (state.currentView !== "all" && row.viewType !== state.currentView) return false;
     if (buyer && !normalize(row.buyer).includes(buyer)) return false;
     if (subject && !normalize(row.title).includes(subject)) return false;
     const searchable = normalize([
@@ -384,7 +290,7 @@ function getFilteredRows() {
       row.specialNumber,
       row.id,
       row.cpv,
-      cpvDescription(row.cpv),
+      row.cpvLabel || cpvDescription(row.cpv),
       row.procedureLabel,
       row.contractType,
     ].join(" "));
@@ -436,14 +342,18 @@ function isFavorite(buyer) {
 
 function renderRows(rows) {
   if (!rows.length) {
-    elements.resultsBody.innerHTML = '<tr><td colspan="8" class="empty">Няма записи, които отговарят на избрания изглед и филтрите.</td></tr>';
+    let text = "Няма поръчки по избраните филтри.";
+    if (state.loading) text = "Зареждане…";
+    else if (!state.dataLoaded) text = "Няма заредени данни за избраната дата.";
+    else if (!state.rows.length) text = "Дневният файл не съдържа поръчки.";
+    elements.resultsBody.innerHTML = `<tr><td colspan="8" class="empty">${text}</td></tr>`;
     return;
   }
 
   elements.resultsBody.innerHTML = rows.map((row) => {
     const favorite = isFavorite(row.buyer);
-    const typeLabel = row.viewType === "market" ? "Пазарна консултация" : "Обществена поръчка";
-    const cpvLabel = row.cpv ? `${row.cpv}${cpvDescription(row.cpv) ? ` — ${cpvDescription(row.cpv)}` : ""}` : "CPV не е посочен";
+    const cpvText = row.cpvLabel || cpvDescription(row.cpv);
+    const cpvLabel = row.cpv ? [row.cpv, cpvText].filter(Boolean).join(" — ") : "CPV не е посочен";
     return `
       <tr class="${favorite ? "favorite-row" : ""}">
         <td>
@@ -460,10 +370,9 @@ function renderRows(rows) {
           <strong>${escapeHtml(row.title)}</strong>
           ${row.description ? `<p>${escapeHtml(row.description)}</p>` : ""}
         </td>
-        <td><span class="event-chip event-${row.viewType}">${typeLabel}</span></td>
+        <td><span class="event-chip event-procurement">Обществена поръчка</span></td>
         <td>
           <a class="procedure-link" href="${escapeHtml(row.sourceUrl)}" target="_blank" rel="noopener noreferrer">Отвори</a>
-          ${row.status ? `<div class="meta">${escapeHtml(row.status)}</div>` : ""}
         </td>
         <td>
           <strong>${escapeHtml(row.procedureLabel)}</strong>
@@ -477,6 +386,12 @@ function renderRows(rows) {
 }
 
 function renderStats(rows) {
+  if (!state.dataLoaded || state.currentView === "market") {
+    for (const field of ["totalCount", "visibleCount", "buyerCount", "totalValue", "eopCount"]) {
+      elements[field].textContent = "—";
+    }
+    return;
+  }
   const uniqueBuyers = new Set(rows.map((row) => normalize(row.buyer)).filter(Boolean));
   const totalEur = rows.reduce((sum, row) => sum + (row.amountEur || 0), 0);
   elements.totalCount.textContent = formatNumber(state.rows.length);
@@ -497,7 +412,10 @@ function renderSortIndicators() {
 
 function renderAll() {
   updateViewButtons();
+  elements.marketNotice.hidden = state.currentView === "procurement";
+  elements.eopSection.hidden = state.currentView === "market";
   state.visibleRows = sortRows(getFilteredRows());
+  elements.exportCsv.disabled = state.visibleRows.length === 0;
   renderRows(state.visibleRows);
   renderStats(state.visibleRows);
   renderSortIndicators();
@@ -579,7 +497,7 @@ function exportCsv() {
   const lines = [headers.map(csvCell).join(",")];
   for (const row of state.visibleRows) {
     lines.push([
-      row.viewType === "market" ? "Пазарна консултация" : "Обществена поръчка",
+      "Обществена поръчка",
       formatDate(row.published, true),
       row.buyer,
       row.buyerRegistryNumber,
